@@ -94,6 +94,51 @@ python -m pip install mpremote
 
 ## Kurulum
 
+### 0. MicroPython ve `lib` kurulumu
+
+#### MicroPython firmware kurulumu
+
+1. Raspberry Pi'nin resmi MicroPython indirme sayfasından **Raspberry Pi Pico W** firmware dosyasını indir.
+2. Pico üzerindeki `BOOTSEL` düğmesine basılı tutarak USB kablosunu tak.
+3. Bilgisayarda açılan `RPI-RP2` sürücüsüne `.uf2` firmware dosyasını kopyala.
+4. Pico yeniden başladıktan sonra USB seri portunun oluşmasını bekle.
+
+Bu proje `main.py` içinde şu modülleri kullanır:
+
+- `machine`: LED GPIO kontrolü için
+- `bluetooth`: BLE taraması için
+- `usb.device` ve `usb.device.keyboard`: USB HID klavye için
+
+`machine` ve `bluetooth` standart MicroPython bileşenleridir. `usb.device` ve `usb.device.keyboard` ise kullandığın MicroPython firmware/build içinde bulunmalıdır. Standart firmware bu modülleri içermiyorsa proje çalışırken `ImportError` alırsın; USB HID destekli uyumlu bir MicroPython build kullanmalısın.
+
+Firmware yüklemek Pico'daki dosyaları siler. Firmware işleminden sonra `main.py`, `.env` ve varsa `lib/` klasörünü yeniden yükle.
+
+#### `lib/` klasörü ve harici kütüphaneler
+
+Bu sürümde `main.py` için zorunlu harici Python paketi bulunmamaktadır; temel modüller firmware tarafından sağlanır. Yine de ek kütüphaneler kullanacaksan dosyaları Pico'nun kök dizinindeki `lib/` klasörüne koy:
+
+```text
+blefinder/
+├── main.py
+├── .env
+└── lib/
+  └── kutuphane.py
+```
+
+Bilgisayardaki `lib/` klasörünü Pico'ya aktarmak için:
+
+```powershell
+mpremote connect COM11 fs cp -r lib :lib
+```
+
+Kütüphane dosyası bir paket klasörüyse klasör yapısını koru. Yüklemeden önce Pico'daki `lib/` klasörünü kontrol etmek için:
+
+```powershell
+mpremote connect COM11 fs ls
+```
+
+`mpremote` bir kütüphane yöneticisi değildir; kullandığın kütüphanenin MicroPython uyumlu `.py` veya `.mpy` dosyalarını ayrıca edinmen gerekir.
+
 ### 1. Hedef MAC adresini `.env` dosyasına yaz
 
 `.env` içindeki MAC adresini hedef cihazın gerçek BLE adresiyle değiştir:
@@ -121,7 +166,7 @@ Copy-Item .env.example .env
 `.env` içeriği şu biçimde olmalıdır:
 
 ```text
-TARGET_MAC=MACİD
+TARGET_MAC=d0622c10178e
 PC_PASSWORD=KendiParolan
 ```
 
