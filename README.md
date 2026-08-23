@@ -121,7 +121,7 @@ Copy-Item .env.example .env
 `.env` içeriği şu biçimde olmalıdır:
 
 ```text
-TARGET_MAC=d0622c10178e
+TARGET_MAC=MACİD
 PC_PASSWORD=KendiParolan
 ```
 
