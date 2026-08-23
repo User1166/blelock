@@ -4,7 +4,7 @@ Raspberry Pi Pico W kullanarak belirli bir Bluetooth cihazının RSSI sinyalini 
 
 Proje ayrıca bilgisayarda çalışan basit bir Tkinter uygulamasıyla Pico'dan gelen seri logları REPL açmadan canlı olarak gösterir.
 
-> **Güvenlik uyarısı:** `main.py` içindeki `PC_PASSWORD` değeri düz metin olarak tutulur ve USB HID üzerinden bilgisayara yazılır. Bu yöntem yalnızca kişisel ve kontrollü ortamlarda kullanılmalıdır. Parolanızı kaynak koduna veya herkese açık bir depoya göndermeyin.
+> **Güvenlik uyarısı:** PC parolası Pico'ya yüklenen `.env` dosyasında düz metin olarak tutulur ve USB HID üzerinden bilgisayara yazılır. `.env` dosyasını GitHub'a yüklemeyin ve parolanızı herkese açık bir depoya göndermeyin.
 
 ## Özellikler
 
@@ -19,7 +19,7 @@ Proje ayrıca bilgisayarda çalışan basit bir Tkinter uygulamasıyla Pico'dan 
 - Yakınlaşınca Windows + R ile VSCode açma
 - Uzaklaşınca Windows + L ile bilgisayarı kilitleme
 - Kilitliyken tekrar yaklaşınca Space, parola ve Enter göndererek kilidi açma
-- Kilit açıldıktan sonra VSCode'u tekrar çalıştırma
+- Kilit açıldıktan sonra normal masaüstüne dönme
 - `log_viewer.py` ile canlı seri log görüntüleme
 - Görüntüleyicide programı durdurma ve `Ctrl+D` ile yeniden başlatma
 
@@ -94,12 +94,12 @@ python -m pip install mpremote
 
 ## Kurulum
 
-### 1. Hedef MAC adresini ayarla
+### 1. Hedef MAC adresini `.env` dosyasına yaz
 
-`main.py` içindeki MAC adresini hedef cihazın gerçek BLE adresiyle değiştir:
+`.env` içindeki MAC adresini hedef cihazın gerçek BLE adresiyle değiştir:
 
-```python
-TARGET_MAC = bytes.fromhex("d0622c10178e")
+```text
+TARGET_MAC=d0622c10178e
 ```
 
 Adres biçimi iki karakterli hexadecimal blokların arasındaki ayraçlar olmadan yazılmalıdır.
@@ -110,19 +110,22 @@ Hedef adresi bulmak için yardımcı tarayıcıyı çalıştırabilirsin:
 python cihazfnrd.py
 ```
 
-### 2. Ayarları düzenle
+### 2. Parolayı `.env` dosyasına yaz
 
-Parolayı ve eşikleri `main.py` dosyasının üst bölümünden değiştir:
+`.env.example` dosyasını `.env` adıyla kopyala ve yalnızca parola satırını düzenle:
 
-```python
-PC_PASSWORD = "KendiParolan"
-NEAR_RSSI = -55
-UNLOCK_NEAR_RSSI = -65
-LOCK_RSSI = -75
-FAR_RSSI = -80
+```powershell
+Copy-Item .env.example .env
 ```
 
-`PC_PASSWORD` değerine parolanın başına veya sonuna istemeden boşluk ekleme.
+`.env` içeriği şu biçimde olmalıdır:
+
+```text
+TARGET_MAC=d0622c10178e
+PC_PASSWORD=KendiParolan
+```
+
+Parolanın başına veya sonuna istemeden boşluk ekleme. RSSI ve zaman ayarları hâlâ `main.py` dosyasının üst bölümündedir.
 
 ### 3. Pico'ya yükle
 
@@ -132,9 +135,10 @@ Pico'nun gerçek COM portunu bul. Windows'ta genellikle `USB Seri Cihaz` açıkl
 
 ```powershell
 mpremote connect COM11 fs cp main.py :main.py
+mpremote connect COM11 fs cp .env :.env
 ```
 
-Pico'yu resetledikten sonra `main.py` otomatik çalışmalıdır.
+Hem `main.py` hem `.env` yüklendikten sonra Pico'yu resetle. `main.py` açılışta `.env` dosyasını okuyacaktır.
 
 ## Ayarlar
 
@@ -146,14 +150,16 @@ Tüm zaman ve eşik ayarları dosyanın üst kısmında tutulur.
 | `UNLOCK_NEAR_RSSI` | `-65` | Kilitli modda parola gönderme eşiği |
 | `LOCK_RSSI` | `-75` | Cihazın uzaklaştığını doğrulama eşiği |
 | `FAR_RSSI` | `-80` | LED'in tamamen sönük kalacağı RSSI sınırı |
-| `CONFIRM_COUNT` | `3` | Yakınlık veya uzaklaşma için gereken ardışık doğrulama sayısı |
+| `CONFIRM_COUNT` | `3` | Tüm kararlar için gereken ortak ardışık sinyal sayısı |
+| `VSCODE_CONFIRM_MS` | `2500` | VSCode açmadan önce yakınlığın korunması gereken süre |
+| `UNLOCK_CONFIRM_MS` | `2500` | Kilidi açmadan önce yakınlığın korunması gereken süre |
+| `LOCK_CONFIRM_MS` | `4000` | PC'yi kilitlemeden önce uzaklığın korunması gereken süre |
 | `RSSI_SMOOTHING_DIVISOR` | `3` | RSSI yumuşatma miktarı. Büyük değer daha kararlı, daha yavaş tepki verir |
 | `NOT_SEEN_TIMEOUT_MS` | `6000` | Hedefin görülmemesinden sonra uzak kabul edilme süresi |
 | `LOCK_COOLDOWN_MS` | `5000` | Kilitleme sonrasında kullanılan soğuma süresi |
 | `PASSWORD_SCREEN_WAIT_MS` | `1000` | Space sonrası parola ekranı bekleme süresi |
 | `PASSWORD_CHAR_DELAY_MS` | `30` | Parola karakterleri arasındaki bekleme |
-| `UNLOCK_WAIT_MS` | `15000` | Parola ve Enter sonrası bekleme |
-| `POST_UNLOCK_VSCODE_WAIT_MS` | `2000` | Masaüstü hazırlandıktan sonra VSCode öncesi bekleme |
+| `UNLOCK_WAIT_MS` | `5000` | Parola ve Enter sonrası bekleme |
 | `BLINK_ON_MS` | `100` | Orta mesafede LED'in yanık kalma süresi |
 | `BLINK_MIN_OFF_MS` | `200` | Yakın orta mesafede minimum sönük kalma süresi |
 | `BLINK_MAX_OFF_MS` | `1500` | Uzak orta mesafede maksimum sönük kalma süresi |
@@ -212,12 +218,10 @@ Bluetooth tarafından oluşturulan sanal COM portları genellikle doğru port de
 - Windows klavye düzeninin Pico'nun gönderdiği HID tuşlarıyla uyumlu olduğunu kontrol et.
 - Özel karakterlerde ve Türkçe karakterlerde sınırlamalar olabilir.
 
-### Kilit açılıyor ama VSCode başlamıyor
+### Kilit açılıyor ama masaüstü görünmüyor
 
-- `POST_UNLOCK_VSCODE_WAIT_MS` değerini artır.
-- `RUN_DIALOG_WAIT_MS` ve `VSCODE_BEFORE_ENTER_MS` değerlerini kontrol et.
-- Windows + R ile elle `code` komutunun çalıştığını doğrula.
-- VSCode komutunun PATH içinde olduğundan emin ol.
+- `PASSWORD_SCREEN_WAIT_MS` değerini artır.
+- Windows kilit ekranının hazır olması için kısa bir süre bekle.
 
 ### Log viewer bağlantı hatası veriyor
 

@@ -5,15 +5,34 @@ import usb.device
 from usb.device.keyboard import KeyboardInterface, KeyCode
 
 # ==================== AYARLAR ====================
-TARGET_MAC = bytes.fromhex("d0622c10178e")
-NEAR_RSSI = -55
+def load_env_value(key):
+    try:
+        with open(".env", "r") as env_file:
+            for line in env_file:
+                line = line.strip()
+                if line.startswith(key + "="):
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+TARGET_MAC = bytes.fromhex(load_env_value("TARGET_MAC"))
+PC_PASSWORD = load_env_value("PC_PASSWORD")
+
+# RSSI esikleri
+NEAR_RSSI = -45
 UNLOCK_NEAR_RSSI = -65
-LOCK_RSSI = -75
+LOCK_RSSI = -80
 FAR_RSSI = -80
+
+# Tum modlar icin ortak sinyal sayisi, modlara ozel sabit kalma suresi
 CONFIRM_COUNT = 3
+VSCODE_CONFIRM_MS = 2500
+UNLOCK_CONFIRM_MS = 1000
+LOCK_CONFIRM_MS = 2000
 NOT_SEEN_TIMEOUT_MS = 6000
-LOCK_COOLDOWN_MS = 5000  # 15 saniye soğuma süresi
-UNLOCK_WAIT_MS = 15000
+
+# LED ayarlari
 RSSI_SMOOTHING_DIVISOR = 3
 BLINK_ON_MS = 100
 BLINK_MAX_OFF_MS = 1500
@@ -23,6 +42,10 @@ LOCK_LED_ON_MS = 3000
 LOCK_LED_OFF_MS = 3000
 LED_LOOP_INTERVAL_MS = 100
 LED_SPEED_STEP_MS = 50
+
+# Klavye ve zamanlama ayarlari
+LOCK_COOLDOWN_MS = 5000
+UNLOCK_WAIT_MS = 5000
 USB_STARTUP_WAIT_S = 3
 KEY_HOLD_MS = 40
 KEY_RELEASE_MS = 20
@@ -33,9 +56,7 @@ ENTER_HOLD_MS = 80
 WIN_KEY_HOLD_MS = 120
 RUN_DIALOG_WAIT_MS = 600
 VSCODE_BEFORE_ENTER_MS = 150
-POST_UNLOCK_VSCODE_WAIT_MS = 2000
 MAIN_LOOP_INTERVAL_MS = 200
-PC_PASSWORD = "PASSWORD"
 MODE_UNLOCKED = "UNLOCKED"
 MODE_LOCKED = "LOCKED"
 
@@ -47,6 +68,14 @@ led_mode = "STARTUP"
 led_interval_ms = STARTUP_LED_INTERVAL_MS
 led_output = 0
 led_next_toggle_ms = 0
+led_reported = None
+
+def set_led(value):
+    global led_reported
+    led.value(value)
+    if value != led_reported:
+        led_reported = value
+        print("[LED] %s" % ("ON" if value else "OFF"))
 
 def update_led(now_ms):
     global led_mode, led_interval_ms, led_output, led_next_toggle_ms
@@ -80,7 +109,7 @@ def update_led(now_ms):
         led_mode = mode
         led_interval_ms = interval_ms
         led_output = 0 if mode == "OFF" else 1
-        led.value(led_output)
+        set_led(led_output)
         next_interval_ms = BLINK_ON_MS if mode == "BLINK" else interval_ms
         led_next_toggle_ms = time.ticks_add(now_ms, next_interval_ms)
         return
@@ -95,7 +124,7 @@ def update_led(now_ms):
 
     if mode in ("STARTUP", "BLINK") and time.ticks_diff(now_ms, led_next_toggle_ms) >= 0:
         led_output = 0 if led_output else 1
-        led.value(led_output)
+        set_led(led_output)
         if mode == "BLINK":
             next_interval_ms = BLINK_ON_MS if led_output else interval_ms
         else:
@@ -107,9 +136,9 @@ def wait_with_led(duration_ms):
     while time.ticks_diff(time.ticks_ms(), start_ms) < duration_ms:
         elapsed_ms = time.ticks_diff(time.ticks_ms(), start_ms)
         cycle_ms = LOCK_LED_ON_MS + LOCK_LED_OFF_MS
-        led.value(1 if (elapsed_ms % cycle_ms) < LOCK_LED_ON_MS else 0)
+        set_led(1 if (elapsed_ms % cycle_ms) < LOCK_LED_ON_MS else 0)
         time.sleep_ms(LED_LOOP_INTERVAL_MS)
-    led.value(0)
+    set_led(0)
 
 # ==================== USB HID ====================
 print("[USB] Baslatiliyor...")
@@ -160,17 +189,19 @@ def send_text(text, char_delay_ms=TEXT_CHAR_DELAY_MS):
         time.sleep_ms(char_delay_ms)
 
 def lock_pc():
-    global pc_mode, presence_active
+    global pc_mode, presence_active, near_since_ms, far_since_ms
     print("[AKSIYON] Win+L -> Kilitleniyor")
     send_combo([KeyCode.LEFT_UI, KeyCode.L])
     pc_mode = MODE_LOCKED
     presence_active = False
+    near_since_ms = None
+    far_since_ms = None
     print("[DURUM] PC kilitlendi. Yaklasinca sifre gonderilecek.")
 
 def unlock_pc():
     global pc_mode
-    if PC_PASSWORD == "BURAYA_SIFRENI_YAZ":
-        print("[HATA] PC_PASSWORD ayarlanmadi.")
+    if not PC_PASSWORD:
+        print("[HATA] .env icinde PC_PASSWORD bulunamadi.")
         return False
     print("[AKSIYON] PC kilidi aciliyor")
     send_combo([KeyCode.SPACE])
@@ -201,10 +232,13 @@ state = "FAR"
 pending_action = None
 pc_mode = MODE_UNLOCKED
 presence_active = False
+action_in_progress = False
+near_since_ms = None
+far_since_ms = None
 
 def bt_irq(event, data):
     global last_seen_ms, near_streak, far_streak, state, pending_action
-    global last_rssi, device_seen, presence_active
+    global last_rssi, device_seen, presence_active, near_since_ms, far_since_ms
     if event == 5:
         addr_type, addr, adv_type, rssi, adv_data = data
         if bytes(addr) != TARGET_MAC:
@@ -218,23 +252,51 @@ def bt_irq(event, data):
                 (last_rssi * (RSSI_SMOOTHING_DIVISOR - 1)) + rssi
             ) // RSSI_SMOOTHING_DIVISOR
 
+        now_ms = time.ticks_ms()
         near_limit = UNLOCK_NEAR_RSSI if pc_mode == MODE_LOCKED else NEAR_RSSI
         if last_rssi >= near_limit:
-            near_streak += 1; far_streak = 0
+            near_streak += 1
+            far_streak = 0
+            far_since_ms = None
+            if near_since_ms is None:
+                near_since_ms = now_ms
         elif last_rssi <= LOCK_RSSI:
-            far_streak += 1; near_streak = 0
+            far_streak += 1
+            near_streak = 0
+            near_since_ms = None
+            if far_since_ms is None:
+                far_since_ms = now_ms
         else:
             near_streak = far_streak = 0
+            near_since_ms = None
+            far_since_ms = None
             
         print("[LOG] RSSI_ORT=%d near_limit=%d lock_limit=%d state=%s near=%d far=%d" % (last_rssi, near_limit, LOCK_RSSI, state, near_streak, far_streak))
 
         if last_rssi >= LOCK_RSSI:
             presence_active = True
+
+        if action_in_progress:
+            return
+
+        near_confirm_ms = (
+            UNLOCK_CONFIRM_MS if pc_mode == MODE_LOCKED else VSCODE_CONFIRM_MS
+        )
+        near_confirmed = (
+            near_since_ms is not None
+            and time.ticks_diff(now_ms, near_since_ms) >= near_confirm_ms
+            and near_streak >= CONFIRM_COUNT
+        )
+        far_confirmed = (
+            far_since_ms is not None
+            and time.ticks_diff(now_ms, far_since_ms) >= LOCK_CONFIRM_MS
+            and far_streak >= CONFIRM_COUNT
+        )
         
-        if state == "FAR" and near_streak >= CONFIRM_COUNT:
+        if state == "FAR" and near_confirmed:
             state = "NEAR"
             pending_action = "UNLOCK" if pc_mode == MODE_LOCKED else "OPEN_VSCODE"
-        elif presence_active and far_streak >= CONFIRM_COUNT:
+        elif presence_active and far_confirmed:
             state = "FAR"
             pending_action = "LOCK"
 
@@ -257,31 +319,39 @@ try:
             
         if pending_action == "LOCK":
             pending_action = None
+            action_in_progress = True
             lock_pc()
+            action_in_progress = False
             lock_cooldown_until = time.ticks_add(time.ticks_ms(), LOCK_COOLDOWN_MS)
             
         elif pending_action == "OPEN_VSCODE":
             pending_action = None
             if state == "NEAR":
+                action_in_progress = True
                 try:
                     open_vscode()
                 except Exception as error:
                     print("[HATA] VSCode acilamadi: %s" % error)
+                action_in_progress = False
                 print("[DURUM] VSCode sonucu bagimsiz, uzaklasinca PC kilitlenecek.")
 
         elif pending_action == "UNLOCK":
             pending_action = None
             if state == "NEAR":
+                action_in_progress = True
                 if unlock_pc():
-                    print("[GECIKME] Masaustu hazirlanmasi bekleniyor...")
-                    time.sleep_ms(POST_UNLOCK_VSCODE_WAIT_MS)
-                    try:
-                        open_vscode()
-                    except Exception as error:
-                        print("[HATA] VSCode acilamadi: %s" % error)
+                    print("[GECIKME] PC acildi, dongu 5 saniye bekliyor...")
+                    time.sleep_ms(UNLOCK_WAIT_MS)
+                    state = "FAR"
+                    near_streak = 0
+                    far_streak = 0
+                    near_since_ms = None
+                    far_since_ms = None
+                    print("[DURUM] Baslangic moduna donuldu.")
+                action_in_progress = False
 
 except KeyboardInterrupt:
     ble.gap_scan(None)
     ble.irq(None)
-    led.value(0)
+    set_led(0)
     print("[SISTEM] Durduruldu. REPL serbest.")
